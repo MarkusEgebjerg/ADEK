@@ -1,0 +1,104 @@
+#include <Arduino.h>
+#include <ctime>
+#include <chrono>
+#include <math.h>
+
+using namespace std;
+
+
+// Software Interrupt-Based Quadrature Encoder Example
+// 
+// This code reads a rotary encoder using software interrupts (attachInterrupt).
+// When either encoder pin changes state, the CPU immediately stops what it's doing
+// and runs the interrupt handler function to update the count.
+//
+// How it works:
+// 1. attachInterrupt() tells the ESP32 to watch pins A and B for any change
+// 2. When a pin changes, the CPU pauses loop() and jumps to handleEncoderA/B
+// 3. The handler reads both pins to determine direction and updates encoderCount
+// 4. The CPU returns to where it left off in loop()
+//
+// Pros: Works on any ESP32 chip, simple to understand
+// Cons: Can miss pulses at high speeds, uses CPU time
+//
+// For better performance on ESP32/ESP32-S2/ESP32-S3, use the PCNT hardware version instead.
+// 
+// Hardware connections:
+// - ESP32 GND -> Encoder Green wire 
+// - ESP32 3.3V -> Encoder Blue wire
+// - ESP32 GPIO 5 -> Encoder Yellow wire (Channel A)
+// - ESP32 GPIO 4 -> Encoder White wire (Channel B)
+
+#define ENCODER_A 5  // Connect to yellow wire
+#define ENCODER_B 4  // Connect to white wire
+
+// volatile tells the compiler this variable can change at any time (from interrupts)
+// Without 'volatile', the compiler might optimize away checks and miss updates
+volatile float encoderCount = 0;
+
+float delta_count = 0;
+float delta_time = 0;
+float last_time = 0.1;
+float RPM;
+
+// This function runs automatically when pin A changes (interrupt handler)
+// It determines rotation direction by comparing the two encoder signals
+void handleEncoderA() {
+  // Quadrature encoding: if A and B are the same, we're going clockwise
+  // If they're different, we are going counter-clockwise
+  if (digitalRead(ENCODER_A) == digitalRead(ENCODER_B))
+    encoderCount++;  // Clockwise rotation
+  else
+    encoderCount--;  // Counter-clockwise rotation
+}
+
+// This function runs automatically when pin B changes (interrupt handler)
+// Using BOTH pins gives us 2x resolution (more counts per rotation)
+void handleEncoderB() {
+  // When B changes, the logic is inverted compared to A
+  if (digitalRead(ENCODER_A) != digitalRead(ENCODER_B))
+    encoderCount++;  // Clockwise rotation
+  else
+    encoderCount--;  // Counter-clockwise rotation
+}
+
+void setup() {
+Serial.begin(115200);
+  auto time = 0;
+
+  // Enable internal pull-up resistors to keep pins HIGH when not connected to ground
+  pinMode(ENCODER_A, INPUT_PULLUP);
+  pinMode(ENCODER_B, INPUT_PULLUP);
+
+  // Set up interrupts: call handleEncoderA/B whenever the pins CHANGE (HIGH<->LOW)
+  // This gives us 2x resolution because we count on both rising and falling edges
+  attachInterrupt(digitalPinToInterrupt(ENCODER_A), handleEncoderA, CHANGE);
+  attachInterrupt(digitalPinToInterrupt(ENCODER_B), handleEncoderB, CHANGE);
+
+  Serial.println("Quadrature Encoder Demo Using Interrupts Started");
+  Serial.println("Rotate the encoder to see the count change");
+}
+
+void loop() {
+
+  // Remember the last count so we only print when it changes
+  static int lastCount = 0;
+  unsigned long time = millis();
+  delta_time = (time - last_time)/60000;
+  delta_count = (encoderCount-lastCount)/1920;
+    
+  RPM = delta_count/delta_time;
+  
+
+  if (time != last_time) {
+    Serial.print(">rpm:");
+    Serial.println(RPM);
+    // Serial.println(encoderCount/1920);
+    
+    sleep(0.1);
+    lastCount = encoderCount;  // Update for next comparison
+    last_time = time;
+  }
+  // No delay needed - interrupts handle the counting in the background!
+  
+}
